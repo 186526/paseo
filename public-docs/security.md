@@ -154,9 +154,20 @@ Logging out of the CLI does not silently remove daemon authority. Interactive `l
 
 `--api-key` and `PASEO_HUB_API_KEY` override stored login without being persisted. Prefer environment variables or secret-manager injection for automation, and avoid command-line flags when local process listings or shell history are visible to other users.
 
+## Mobile push notifications
+
+Mobile push notifications go directly from your daemon to Expo (`exp.host`), which forwards them through Apple APNs or Google FCM. They do not travel over the end-to-end encrypted relay.
+
+By default, these push payloads include short previews such as permission tool details, terminal names and paths, plugin notification text, and, when enabled, assistant message snippets. Desktop and web notifications stay local over the end-to-end encrypted WebSocket, and F-Droid builds exclude push services.
+
+To keep sensitive text and paths off push servers, enable **Settings → Notifications → Hide notification previews** in the mobile app. The daemon then strips previews and paths before sending, leaving only generic alert titles and routing identifiers (plus `pluginId` and the target `open` identifier for plugin notifications).
+
+The daemon does the stripping, so every daemon you connect must run a version that supports this setting. An older daemon ignores it and still sends full previews. The app shows a warning when a connected daemon is too old.
+
 ## Recommendations
 
 - **Use the relay** for mobile access, it's the simplest option and all traffic is end-to-end encrypted
+- **Hide mobile notification previews** in **Settings → Notifications** if you do not want message snippets, commands, or paths sent through Expo, Apple, or Google push servers
 - **Treat the QR code like a password**, anyone with the pairing offer can connect to your daemon unless you also set a password
 - **Set a password** if you bind to a network address, it prevents unauthorized clients from controlling your agents
 - **Never bind to 0.0.0.0 without a password**, without one, any device on your network can connect
