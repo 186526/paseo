@@ -115,14 +115,13 @@ jobs:
           set -euo pipefail
           version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_PATH/Info.plist")"
           build="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP_PATH/Info.plist")"
-          mkdir -p artifacts
-          ipa="artifacts/Paseo-$version-$build-unsigned.ipa"
-          mkdir -p build/ipa/Payload
+          name="Paseo-$version-$build-unsigned"
+          ipa="$(pwd)/artifacts/$name.ipa"
+          mkdir -p artifacts build/ipa/Payload
           cp -R "$APP_PATH" build/ipa/Payload/
-          (cd build/ipa && ditto -c -k --sequesterRsrc --keepParent Payload "../Paseo-$version-$build-unsigned.ipa")
+          (cd build/ipa && ditto -c -k --sequesterRsrc --keepParent Payload "$ipa")
           rm -rf build/ipa
-          shasum -a 256 "$ipa" | sed 's#artifacts/##' > "$(dirname "$ipa")/Paseo-$version-$build-unsigned.sha256"
-          cat "$(dirname "$ipa")/Paseo-$version-$build-unsigned.sha256"
+          (cd artifacts && shasum -a 256 "$name.ipa" > "$name.sha256" && cat "$name.sha256")
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
