@@ -599,6 +599,18 @@ This is **not** a build defect. Confirm with a control: launch `com.apple.Prefer
 watch it exit identically. Headless install and launch prove the binary is valid and that startup reaches
 RN init; anything about on-screen behavior needs a human holding the phone.
 
+### iOS 16.4 floor and the unsigned IPA
+
+Expo SDK 56 sets the iOS floor at 16.4, and the app follows it. `expo-modules-jsi` imports `jsi::IRuntime`
+and other C++ classes as Swift foreign reference types (`SWIFT_IMMORTAL_REFERENCE` in
+`node_modules/expo-modules-jsi/apple/APINotes/jsi.apinotes`), and that Swift runtime support shipped with
+iOS 16.4. A target below 16.4 fails to compile these files with `'IRuntime' is only available in iOS 16.4.0
+or newer`, so lowering `IPHONEOS_DEPLOYMENT_TARGET` alone does not produce a working build.
+
+`.github/workflows/ios-unsigned-ipa.yml` (manual dispatch) builds an unsigned Release IPA and fails when the
+binary's `LC_BUILD_VERSION` minos is above 16.4. An unsigned IPA installs only where signature verification
+is disabled — TrollStore on an iOS 16.4+ device, not a stock device.
+
 ## iOS Simulator
 
 ```bash

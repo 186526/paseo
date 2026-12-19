@@ -1,0 +1,131 @@
+name: iOS Unsigned IPA
+
+# Builds an unsigned device IPA for sideloading onto devices that do not verify Apple
+# signatures (TrollStore).
+#
+# iOS 16.4 is Expo SDK 56's floor. `expo-modules-jsi` imports C++ classes as Swift foreign
+# reference types, which need Swift runtime support that shipped with iOS 16.4, so the app
+# cannot declare a lower deployment target.
+#
+# Manual only. No tags, no schedules, no publishing.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-unsigned-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build unsigned IPA
+    runs-on: macos-26
+    timeout-minutes: 180
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: node scripts/npm-retry.mjs ci
+
+      - name: Build workspace packages
+        run: npm run build:app-deps
+
+      - name: Generate the iOS project
+        working-directory: packages/app
+        run: npx expo prebuild --platform ios --no-install
+
+      - name: Install pods
+        working-directory: packages/app/ios
+        run: pod install
+
+      - name: Build the app without signing
+        working-directory: packages/app/ios
+        env:
+          DERIVED_DATA: ${{ runner.temp }}/DerivedData
+          NSUnbufferedIO: "YES"
+        shell: bash
+        run: |
+          set -o pipefail
+          if xcodebuild \
+            -workspace Paseo.xcworkspace \
+            -scheme Paseo \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$DERIVED_DATA" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build > "$RUNNER_TEMP/xcodebuild.log" 2>&1; then
+            tail -n 20 "$RUNNER_TEMP/xcodebuild.log"
+            exit 0
+          fi
+          echo "::group::Build errors"
+          if grep -q 'error:' "$RUNNER_TEMP/xcodebuild.log"; then
+            grep -n -B5 -A40 'error:' "$RUNNER_TEMP/xcodebuild.log" | head -n 500
+          else
+            tail -n 200 "$RUNNER_TEMP/xcodebuild.log"
+          fi
+          echo "::endgroup::"
+          exit 1
+
+      - name: Upload the build log
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: xcodebuild-log
+          path: ${{ runner.temp }}/xcodebuild.log
+          if-no-files-found: ignore
+
+      - name: Verify the binary runs on iOS 16.4
+        env:
+          DERIVED_DATA: ${{ runner.temp }}/DerivedData
+        shell: bash
+        run: |
+          set -euo pipefail
+          app_path="$(find "$DERIVED_DATA/Build/Products/Release-iphoneos" -maxdepth 1 -name '*.app' | head -1)"
+          test -n "$app_path"
+          executable="$app_path/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app_path/Info.plist")"
+          minos="$(otool -l "$executable" | awk '/LC_BUILD_VERSION/{found=1} found && /minos/{print $2; exit}')"
+          echo "Built $app_path with minos $minos"
+          node -e '
+            const compare = (left, right) => {
+              const [leftMajor, leftMinor] = left.split(".").map(Number);
+              const [rightMajor, rightMinor] = right.split(".").map(Number);
+              return leftMajor - rightMajor || leftMinor - rightMinor;
+            };
+            const minos = process.argv[1];
+            if (compare(minos, "16.4") > 0) {
+              throw new Error(`the binary requires iOS ${minos}, not 16.4`);
+            }
+          ' "$minos"
+          echo "APP_PATH=$app_path" >> "$GITHUB_ENV"
+
+      - name: Package the unsigned IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_PATH/Info.plist")"
+          build="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP_PATH/Info.plist")"
+          mkdir -p artifacts
+          ipa="artifacts/Paseo-$version-$build-unsigned.ipa"
+          mkdir -p build/ipa/Payload
+          cp -R "$APP_PATH" build/ipa/Payload/
+          (cd build/ipa && ditto -c -k --sequesterRsrc --keepParent Payload "../Paseo-$version-$build-unsigned.ipa")
+          rm -rf build/ipa
+          shasum -a 256 "$ipa" | sed 's#artifacts/##' > "$(dirname "$ipa")/Paseo-$version-$build-unsigned.sha256"
+          cat "$(dirname "$ipa")/Paseo-$version-$build-unsigned.sha256"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: paseo-unsigned-ipa
+          path: artifacts/
+          if-no-files-found: error
