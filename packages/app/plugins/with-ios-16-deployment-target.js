@@ -92,13 +92,20 @@ function addPodfilePostInstallOverride(contents) {
   );
 }
 
+// `xcode` writes build settings as-is, and a value containing a space must be double-quoted
+// in the pbxproj or the file stops parsing (`Dictionary missing ';' after key-value pair`).
+function quoteBuildSetting(value) {
+  return /\s/.test(value) ? `"${value}"` : value;
+}
+
 function appendAvailabilityFlag(buildSettings) {
   const current = buildSettings.OTHER_SWIFT_FLAGS;
-  const base = typeof current === "string" && current.length > 0 ? current : "$(inherited)";
+  const unquoted = typeof current === "string" ? current.replace(/^"(.*)"$/, "$1") : "";
+  const base = unquoted.length > 0 ? unquoted : "$(inherited)";
   if (base.includes(AVAILABILITY_FLAG)) {
     return false;
   }
-  buildSettings.OTHER_SWIFT_FLAGS = `${base} ${SWIFT_FLAG_PAIR}`;
+  buildSettings.OTHER_SWIFT_FLAGS = quoteBuildSetting(`${base} ${SWIFT_FLAG_PAIR}`);
   return true;
 }
 

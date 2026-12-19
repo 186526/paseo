@@ -85,7 +85,7 @@ describe("withIos16DeploymentTarget", () => {
     expect(addPodfilePostInstallOverride(configured)).toBe(configured);
   });
 
-  it("lowers every build configuration and adds the flag to each Swift target", () => {
+  it("lowers every build configuration and adds the quoted flag to each Swift target", () => {
     const section = {
       appRelease: {
         buildSettings: {
@@ -105,17 +105,41 @@ describe("withIos16DeploymentTarget", () => {
     });
     expect(section.appRelease.buildSettings).toEqual({
       IPHONEOS_DEPLOYMENT_TARGET: "16.0",
-      OTHER_SWIFT_FLAGS: "-DRCT_NEW_ARCH_ENABLED -Xfrontend -disable-availability-checking",
+      OTHER_SWIFT_FLAGS: '"-DRCT_NEW_ARCH_ENABLED -Xfrontend -disable-availability-checking"',
     });
     expect(section.projectDebug.buildSettings).toEqual({
       IPHONEOS_DEPLOYMENT_TARGET: "16.0",
-      OTHER_SWIFT_FLAGS: "$(inherited) -Xfrontend -disable-availability-checking",
+      OTHER_SWIFT_FLAGS: '"$(inherited) -Xfrontend -disable-availability-checking"',
     });
     expect(section.alreadyLower.buildSettings).toEqual({
       IPHONEOS_DEPLOYMENT_TARGET: "15.1",
-      OTHER_SWIFT_FLAGS: "$(inherited) -Xfrontend -disable-availability-checking",
+      OTHER_SWIFT_FLAGS: '"$(inherited) -Xfrontend -disable-availability-checking"',
     });
     expect(section.noSettings).toEqual({});
+  });
+
+  it("leaves an already-quoted flag alone and re-quotes an unquoted one once", () => {
+    const sameProject = {
+      pbxXCBuildConfigurationSection: () => ({
+        config: {
+          buildSettings: { OTHER_SWIFT_FLAGS: "-Xfrontend -disable-availability-checking" },
+        },
+      }),
+    };
+    expect(lowerXcodeProjectConfigurations(sameProject)).toEqual({
+      deploymentTargets: 0,
+      swiftFlags: 0,
+    });
+
+    const unquotedConfig = {
+      buildSettings: { OTHER_SWIFT_FLAGS: "$(inherited) -DRCT_NEW_ARCH_ENABLED" },
+    };
+    lowerXcodeProjectConfigurations({
+      pbxXCBuildConfigurationSection: () => ({ config: unquotedConfig }),
+    });
+    expect(unquotedConfig.buildSettings.OTHER_SWIFT_FLAGS).toBe(
+      '"$(inherited) -DRCT_NEW_ARCH_ENABLED -Xfrontend -disable-availability-checking"',
+    );
   });
 
   it("compares versions by major and minor", () => {
