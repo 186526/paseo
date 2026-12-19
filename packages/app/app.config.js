@@ -9,6 +9,7 @@ const withAndroidProfileable = require("./plugins/with-android-profileable");
 const withAndroidSplashWindowBackground = require("./plugins/with-android-splash-window-background");
 const withAndroidTransparentNavigationBar = require("./plugins/with-android-transparent-navigation-bar");
 const withFdroidAutolinking = require("./plugins/with-fdroid-autolinking");
+const withIos16DeploymentTarget = require("./plugins/with-ios-16-deployment-target");
 const withPasteInput = require("./plugins/with-paste-input");
 const withAndroidScroll = require("./modules/paseo-scroll/app.plugin");
 const withAndroidDisplayMetrics = require("./modules/paseo-display-metrics/app.plugin");
@@ -198,6 +199,7 @@ module.exports = ({ config } = {}) => {
       "./modules/paseo-hardware-keyboard/app.plugin",
       "expo-router",
       withPasteInput,
+      withIos16DeploymentTarget,
       withAndroidScroll,
       withAndroidDisplayMetrics,
       withAndroidSavedState,
@@ -232,7 +234,9 @@ module.exports = ({ config } = {}) => {
       [
         "expo-build-properties",
         {
-          ios: { enableSceneSupport: true },
+          // The prebuilt ExpoModulesCore xcframework declares `minos 16.4`, so a build for
+          // iOS 16.0 has to compile the Expo modules from source.
+          ios: { enableSceneSupport: true, usePrecompiledModules: false },
           android: {
             minSdkVersion: 29,
             kotlinVersion: "2.1.20",

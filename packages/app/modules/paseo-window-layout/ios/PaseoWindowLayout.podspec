@@ -6,7 +6,7 @@ Pod::Spec.new do |s|
   s.license = 'Apache-2.0'
   s.author = 'Paseo'
   s.homepage = 'https://paseo.sh'
-  s.platforms = { :ios => '16.4' }
+  s.platforms = { :ios => '16.0' }
   s.swift_version = '5.4'
   s.source = { :path => '.' }
   s.static_framework = true

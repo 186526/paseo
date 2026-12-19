@@ -3,9 +3,11 @@ name: iOS Unsigned IPA
 # Builds an unsigned device IPA for sideloading onto devices that do not verify Apple
 # signatures (TrollStore).
 #
-# iOS 16.4 is Expo SDK 56's floor. `expo-modules-jsi` imports C++ classes as Swift foreign
-# reference types, which need Swift runtime support that shipped with iOS 16.4, so the app
-# cannot declare a lower deployment target.
+# The app builds against an iOS 16.0 deployment target. Expo SDK 57 declares 16.4, so
+# `packages/app/plugins/with-ios-16-deployment-target.js` lowers the pods and the app target
+# and disables the Swift availability checks that the 16.4 floor produces. The device itself
+# can be older still only if the Swift runtime there provides `swift_getForeignTypeMetadata`,
+# which shipped with iOS 16.0.
 #
 # Manual only. No tags, no schedules, no publishing.
 
@@ -43,9 +45,57 @@ jobs:
         working-directory: packages/app
         run: npx expo prebuild --platform ios --no-install
 
+      - name: Verify the generated project targets iOS 16.0
+        working-directory: packages/app/ios
+        shell: bash
+        run: |
+          set -euo pipefail
+          node -e '
+            const fs = require("node:fs");
+            const settings = fs
+              .readFileSync("Paseo.xcodeproj/project.pbxproj", "utf8")
+              .match(/IPHONEOS_DEPLOYMENT_TARGET = [\d.]+/g) ?? [];
+            if (settings.length === 0) throw new Error("no deployment target in the project");
+            const unexpected = settings.filter((line) => !line.endsWith("= 16.0"));
+            if (unexpected.length > 0) throw new Error(`not 16.0: ${unexpected.join(", ")}`);
+            console.log(settings.join("\n"));
+          '
+          grep -q "EXPO_USE_PRECOMPILED_MODULES\": \"false\"" Podfile.properties.json
+          grep -q 'IPHONEOS_DEPLOYMENT_TARGET' Podfile
+          grep -q 'disable-availability-checking' Podfile
+
+      - name: Verify the module sources target iOS 16.0
+        working-directory: packages/app
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo_root="$(cd ../.. && pwd)"
+          grep -q ":ios => '16.0'" "$repo_root/node_modules/expo-modules-core/ExpoModulesCore.podspec"
+          grep -q '.iOS("16.0")' "$repo_root/node_modules/expo-modules-jsi/apple/Package.swift"
+          grep -q 'disable-availability-checking' "$repo_root/node_modules/expo-modules-jsi/apple/Package.swift"
+
       - name: Install pods
         working-directory: packages/app/ios
         run: pod install
+
+      - name: Verify the Pods project targets iOS 16.0
+        working-directory: packages/app/ios
+        shell: bash
+        run: |
+          set -euo pipefail
+          node -e '
+            const fs = require("node:fs");
+            const settings = fs
+              .readFileSync("Pods/Pods.xcodeproj/project.pbxproj", "utf8")
+              .match(/IPHONEOS_DEPLOYMENT_TARGET = [\d.]+/g) ?? [];
+            const raised = settings.filter((line) => {
+              const version = line.split("= ")[1];
+              const [major, minor] = version.split(".").map(Number);
+              return major > 16 || (major === 16 && minor > 0);
+            });
+            if (raised.length > 0) throw new Error(`raised again: ${raised.join(", ")}`);
+            console.log(`${settings.length} pod build configuration(s) at 16.0`);
+          '
 
       - name: Build the app without signing
         working-directory: packages/app/ios
@@ -85,7 +135,7 @@ jobs:
           path: ${{ runner.temp }}/xcodebuild.log
           if-no-files-found: ignore
 
-      - name: Verify the binary runs on iOS 16.4
+      - name: Verify the binary runs on iOS 16.0
         env:
           DERIVED_DATA: ${{ runner.temp }}/DerivedData
         shell: bash
@@ -103,10 +153,16 @@ jobs:
               return leftMajor - rightMajor || leftMinor - rightMinor;
             };
             const minos = process.argv[1];
-            if (compare(minos, "16.4") > 0) {
-              throw new Error(`the binary requires iOS ${minos}, not 16.4`);
+            if (compare(minos, "16.0") > 0) {
+              throw new Error(`the binary requires iOS ${minos}, not 16.0`);
             }
           ' "$minos"
+          for framework in "$app_path/Frameworks"/*; do
+            binary="$framework/$(basename "$framework" .framework)"
+            test -f "$binary" || continue
+            framework_minos="$(otool -l "$binary" | awk '/LC_BUILD_VERSION/{found=1} found && /minos/{print $2; exit}')"
+            echo "  $(basename "$framework") minos $framework_minos"
+          done
           echo "APP_PATH=$app_path" >> "$GITHUB_ENV"
 
       - name: Package the unsigned IPA

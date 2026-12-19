@@ -599,17 +599,43 @@ This is **not** a build defect. Confirm with a control: launch `com.apple.Prefer
 watch it exit identically. Headless install and launch prove the binary is valid and that startup reaches
 RN init; anything about on-screen behavior needs a human holding the phone.
 
-### iOS 16.4 floor and the unsigned IPA
+### iOS 16.0 build for the unsigned IPA
 
-Expo SDK 56 sets the iOS floor at 16.4, and the app follows it. `expo-modules-jsi` imports `jsi::IRuntime`
-and other C++ classes as Swift foreign reference types (`SWIFT_IMMORTAL_REFERENCE` in
-`node_modules/expo-modules-jsi/apple/APINotes/jsi.apinotes`), and that Swift runtime support shipped with
-iOS 16.4. A target below 16.4 fails to compile these files with `'IRuntime' is only available in iOS 16.4.0
-or newer`, so lowering `IPHONEOS_DEPLOYMENT_TARGET` alone does not produce a working build.
+Expo SDK 57 declares iOS 16.4 as its floor: every podspec declares `:ios => '16.4'`,
+`expo-modules-jsi`'s SPM manifest targets 16.4, and the Swift compiler marks each C++ class it
+imports as a foreign reference type (`SWIFT_IMMORTAL_REFERENCE` in
+`node_modules/expo-modules-jsi/apple/APINotes/jsi.apinotes`) with `@available(iOS 16.4, *)`.
+Compiling below 16.4 therefore fails with `'IRuntime' is only available in iOS 16.4.0 or newer`
+unless those diagnostics are switched off.
 
-`.github/workflows/ios-unsigned-ipa.yml` (manual dispatch) builds an unsigned Release IPA and fails when the
-binary's `LC_BUILD_VERSION` minos is above 16.4. An unsigned IPA installs only where signature verification
-is disabled — TrollStore on an iOS 16.4+ device, not a stock device.
+`packages/app/plugins/with-ios-16-deployment-target.js` builds the app against 16.0:
+
+- The Podfile keeps `platform :ios, '16.4'` so CocoaPods resolves the unmodified podspecs. A
+  `post_install` hook inside the existing block sets `IPHONEOS_DEPLOYMENT_TARGET = '16.0'` and
+  appends `-Xfrontend -disable-availability-checking` to `OTHER_SWIFT_FLAGS` on every Pods
+  target. `expo-build-properties` cannot set the target instead: its schema rejects anything
+  below 16.4, and `ios.deploymentTarget` would lower the Podfile's own platform.
+- `ExpoModulesCore.podspec` is lowered on disk because autolinking's
+  `reconcile_expo_module_deployment_targets` raises every Expo pod back to it after the Podfile
+  hook runs.
+- `expo-modules-jsi`'s `Package.swift` is lowered and gains `-Xfrontend
+-disable-availability-checking`, because its xcframework is built by a nested `xcodebuild`
+  that clears the environment and never sees the Pods build settings.
+- Every build configuration in the generated app project is lowered to 16.0, which is the value
+  `LC_BUILD_VERSION` records in the executable.
+
+`usePrecompiledModules: false` is required: the prebuilt `ExpoModulesCore.xcframework` in
+`node_modules/expo-modules-core/prebuilds` records `minos 16.4`.
+
+`.github/workflows/ios-unsigned-ipa.yml` (manual dispatch) builds an unsigned Release IPA and
+fails when the app binary or any embedded framework requires more than iOS 16.0. An unsigned IPA
+installs only where signature verification is disabled — TrollStore on a device whose iOS version
+is one the Swift runtime supports.
+
+Running on iOS 16.0–16.3 relies on `swift_getForeignTypeMetadata`, which exists in the Swift 5.7
+runtime (the version iOS 16.0–16.3 ship) with the same `Description` layout as 5.8. The metadata
+_kind_ `ForeignReferenceType` was added in 5.8, so dynamic casts involving those types fail there;
+the app does not perform any.
 
 ## iOS Simulator
 
