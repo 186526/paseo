@@ -599,6 +599,20 @@ This is **not** a build defect. Confirm with a control: launch `com.apple.Prefer
 watch it exit identically. Headless install and launch prove the binary is valid and that startup reaches
 RN init; anything about on-screen behavior needs a human holding the phone.
 
+### iOS 16.0 floor and the unsigned IPA
+
+The app declares `ios.deploymentTarget: "16.0"` in `packages/app/app.config.js`. Expo SDK 56 raised its
+podspecs to 16.4, so `packages/app/plugins/with-module-deployment-target.js` lowers the installed podspecs
+and ExpoModulesJSI's `Package.swift` to the declared value during prebuild, then lowers every
+`IPHONEOS_DEPLOYMENT_TARGET` in the generated Xcode project. The `expo-build-properties` plugin also turns
+off `usePrecompiledModules`: the prebuilt `ExpoModulesCore.xcframework` declares `minos 16.4`, so a build on
+16.0–16.3 would fail to load it. Every Expo module therefore compiles from source, which is slower than the
+prebuilt path.
+
+`.github/workflows/ios-unsigned-ipa.yml` (manual dispatch) builds an unsigned Release IPA and fails when the
+binary's `LC_BUILD_VERSION` minos is above 16.0. An unsigned IPA installs only where signature verification
+is disabled — TrollStore on a supported iPadOS version, not a stock device.
+
 ## iOS Simulator
 
 ```bash

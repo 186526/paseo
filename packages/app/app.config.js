@@ -13,6 +13,7 @@ const withPasteInput = require("./plugins/with-paste-input");
 const withAndroidScroll = require("./modules/paseo-scroll/app.plugin");
 const withAndroidDisplayMetrics = require("./modules/paseo-display-metrics/app.plugin");
 const withAndroidSavedState = require("./modules/paseo-saved-state/app.plugin");
+const withModuleDeploymentTarget = require("./plugins/with-module-deployment-target");
 const { getAppConfigVersion } = require("./native-release-version");
 
 function readTrimmedEnv(key) {
@@ -157,6 +158,9 @@ module.exports = ({ config } = {}) => {
     ios: {
       icon: "./assets/images/Paseo.icon",
       supportsTablet: true,
+      // Expo SDK 56 raised its podspecs to iOS 16.4. `plugins/with-module-deployment-target`
+      // rewrites the installed podspecs down to this value before `pod install`.
+      deploymentTarget: "16.0",
       infoPlist: {
         NSMicrophoneUsageDescription: "This app needs access to the microphone for voice commands.",
         ITSAppUsesNonExemptEncryption: false,
@@ -198,6 +202,7 @@ module.exports = ({ config } = {}) => {
       "./modules/paseo-hardware-keyboard/app.plugin",
       "expo-router",
       withPasteInput,
+      withModuleDeploymentTarget,
       withAndroidScroll,
       withAndroidDisplayMetrics,
       withAndroidSavedState,
@@ -232,7 +237,9 @@ module.exports = ({ config } = {}) => {
       [
         "expo-build-properties",
         {
-          ios: { enableSceneSupport: true },
+          // The prebuilt ExpoModulesCore xcframework declares `minos 16.4`, so iOS
+          // 16.0-16.3 fails to load it. Build the Expo modules from source instead.
+          ios: { enableSceneSupport: true, usePrecompiledModules: false },
           android: {
             minSdkVersion: 29,
             kotlinVersion: "2.1.20",
