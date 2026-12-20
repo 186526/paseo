@@ -173,8 +173,9 @@ jobs:
             framework_minos="$(otool -l "$binary" | awk '/LC_BUILD_VERSION/{found=1} found && /minos/{print $2; exit}')"
             echo "  $(basename "$framework") minos $framework_minos"
           done
-          if ! nm -m "$app_path/Frameworks/ExpoModulesJSI.framework/ExpoModulesJSI" \
-            | grep -q 'weak external _swift_task_immediate'; then
+          nm -m "$app_path/Frameworks/ExpoModulesJSI.framework/ExpoModulesJSI" \
+            > "$RUNNER_TEMP/expo-modules-jsi-symbols.txt"
+          if ! grep -q 'weak external _swift_task_immediate' "$RUNNER_TEMP/expo-modules-jsi-symbols.txt"; then
             echo "ExpoModulesJSI no longer imports Task.immediate weakly; revisit the polyfill patch"
             exit 1
           fi
