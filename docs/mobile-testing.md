@@ -611,26 +611,43 @@ unless those diagnostics are switched off.
 `packages/app/plugins/with-ios-16-deployment-target.js` builds the app against 16.0:
 
 - The Podfile keeps `platform :ios, '16.4'` so CocoaPods resolves the unmodified podspecs. A
-  `post_install` hook inside the existing block sets `IPHONEOS_DEPLOYMENT_TARGET = '16.0'` and
-  appends `-Xfrontend -disable-availability-checking` to `OTHER_SWIFT_FLAGS` on every Pods
-  target. `expo-build-properties` cannot set the target instead: its schema rejects anything
-  below 16.4, and `ios.deploymentTarget` would lower the Podfile's own platform.
+  `post_install` hook inside the existing block sets `IPHONEOS_DEPLOYMENT_TARGET = '16.0'` on
+  every Pods target and on the Pods project itself. `expo-build-properties` cannot set the
+  target instead: its schema rejects anything below 16.4, and `ios.deploymentTarget` would lower
+  the Podfile's own platform.
 - `ExpoModulesCore.podspec` is lowered on disk because autolinking's
   `reconcile_expo_module_deployment_targets` raises every Expo pod back to it after the Podfile
   hook runs.
 - `expo-modules-jsi`'s `Package.swift` is lowered and gains `-Xfrontend
 -disable-availability-checking`, because its xcframework is built by a nested `xcodebuild`
-  that clears the environment and never sees the Pods build settings.
+  that clears the environment and never sees the Pods build settings. That flag is the only
+  place it is used.
 - Every build configuration in the generated app project is lowered to 16.0, which is the value
   `LC_BUILD_VERSION` records in the executable.
+
+`-disable-availability-checking` does more than silence diagnostics: it leaves every `#available`
+query without a version range, and SILGen evaluates an empty range as true. The first build that
+applied it to the whole Pods project aborted on launch on iPadOS 16.1 with
+`unrecognized selector` at `KeyboardTrackingView.attachToTopmostView(toWindow:)`, because
+`UIKeyboardLayoutGuide.usesBottomSafeArea` (iOS 17.0) had been reached past a folded guard. Every
+target except `ExpoModulesJSI` keeps its availability checks, and every framework keeps the
+version query in code, so an API newer than the device fails where it is called instead of
+running on a build whose guards were removed.
+
+For the same reason `Task+immediate.swift` inside `expo-modules-jsi` is rewritten during prebuild:
+its `#available(iOS 26.0, *)` around `Task.immediate` would compile to true, and that symbol is
+imported weakly, so the polyfill would call through a null entry. The rewrite replaces the guard
+with `ProcessInfo.isOperatingSystemAtLeast(26.0)`, which reads the running OS at run time and is
+not folded.
 
 `usePrecompiledModules: false` is required: the prebuilt `ExpoModulesCore.xcframework` in
 `node_modules/expo-modules-core/prebuilds` records `minos 16.4`.
 
 `.github/workflows/ios-unsigned-ipa.yml` (manual dispatch) builds an unsigned Release IPA and
-fails when the app binary or any embedded framework requires more than iOS 16.0. An unsigned IPA
-installs only where signature verification is disabled — TrollStore on a device whose iOS version
-is one the Swift runtime supports.
+fails when the app binary or any embedded framework requires more than iOS 16.0, or when any Pods
+target other than `ExpoModulesJSI` carries the availability flag. An unsigned IPA installs only
+where signature verification is disabled — TrollStore on a device whose iOS version is one the
+Swift runtime supports.
 
 Running on iOS 16.0–16.3 relies on `swift_getForeignTypeMetadata`, which exists in the Swift 5.7
 runtime (the version iOS 16.0–16.3 ship) with the same `Description` layout as 5.8. The metadata

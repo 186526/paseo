@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 const {
+  AVAILABILITY_FLAG,
   DEPLOYMENT_TARGET,
   PODFILE_MARKER,
   addPodfilePostInstallOverride,
   addSpmAvailabilityFlag,
+  addSpmImmediateRuntimeCheck,
   compareVersions,
   lowerDeclarations,
   lowerXcodeProjectConfigurations,
@@ -61,6 +63,43 @@ describe("withIos16DeploymentTarget", () => {
     expect(addSpmAvailabilityFlag(configured)).toBe(configured);
   });
 
+  it("replaces the folded Task.immediate guard with a runtime OS version check", () => {
+    const source = [
+      "// swift-format-ignore-file: AlwaysUseLowerCamelCase",
+      "",
+      "extension Task where Failure == any Error {",
+      "  @discardableResult",
+      "  public static func immediate_polyfill() -> Task<Success, any Error> {",
+      "    if #available(macOS 26.0, iOS 26.0, watchOS 26.0, tvOS 26.0, *) {",
+      "      return Task.immediate()",
+      "    } else {",
+      "      return Task(priority: .high) {}",
+      "    }",
+      "  }",
+      "}",
+    ].join("\n");
+
+    const configured = addSpmImmediateRuntimeCheck(source);
+
+    expect(configured).toContain("import Foundation");
+    expect(configured).toContain(
+      [
+        "    if ProcessInfo.processInfo.isOperatingSystemAtLeast(",
+        "      OperatingSystemVersion(majorVersion: 26, minorVersion: 0, patchVersion: 0)",
+        "    ) {",
+      ].join("\n"),
+    );
+    expect(configured).not.toContain("#available");
+    expect(configured).toContain("return Task.immediate()");
+    expect(addSpmImmediateRuntimeCheck(configured)).toBe(configured);
+  });
+
+  it("refuses to rewrite a polyfill whose guard moved", () => {
+    expect(() => addSpmImmediateRuntimeCheck("extension Task {\n  // no guard\n}\n")).toThrow(
+      /Task\+immediate\.swift/,
+    );
+  });
+
   it("extends the Podfile's existing post_install hook instead of adding a second one", () => {
     const source = [
       'platform :ios, podfile_properties["ios.deploymentTarget"] || "16.4"',
@@ -77,15 +116,17 @@ describe("withIos16DeploymentTarget", () => {
 
     expect(configured.split("post_install do |installer|")).toHaveLength(2);
     expect(configured).toContain(PODFILE_MARKER);
-    expect(configured).toContain("settings['IPHONEOS_DEPLOYMENT_TARGET'] = '16.0'");
-    expect(configured).toContain("-Xfrontend -disable-availability-checking");
+    expect(configured).toContain(
+      "configuration.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '16.0'",
+    );
+    expect(configured).not.toContain(AVAILABILITY_FLAG);
     expect(configured.indexOf(PODFILE_MARKER)).toBeLessThan(
       configured.indexOf("react_native_post_install"),
     );
     expect(addPodfilePostInstallOverride(configured)).toBe(configured);
   });
 
-  it("lowers every build configuration and adds the quoted flag to each Swift target", () => {
+  it("lowers every build configuration and leaves the Swift flags alone", () => {
     const section = {
       appRelease: {
         buildSettings: {
@@ -99,47 +140,14 @@ describe("withIos16DeploymentTarget", () => {
     };
     const project = { pbxXCBuildConfigurationSection: () => section };
 
-    expect(lowerXcodeProjectConfigurations(project)).toEqual({
-      deploymentTargets: 2,
-      swiftFlags: 3,
-    });
+    expect(lowerXcodeProjectConfigurations(project)).toEqual({ lowered: 2 });
     expect(section.appRelease.buildSettings).toEqual({
       IPHONEOS_DEPLOYMENT_TARGET: "16.0",
-      OTHER_SWIFT_FLAGS: '"-DRCT_NEW_ARCH_ENABLED -Xfrontend -disable-availability-checking"',
+      OTHER_SWIFT_FLAGS: "-DRCT_NEW_ARCH_ENABLED",
     });
-    expect(section.projectDebug.buildSettings).toEqual({
-      IPHONEOS_DEPLOYMENT_TARGET: "16.0",
-      OTHER_SWIFT_FLAGS: '"$(inherited) -Xfrontend -disable-availability-checking"',
-    });
-    expect(section.alreadyLower.buildSettings).toEqual({
-      IPHONEOS_DEPLOYMENT_TARGET: "15.1",
-      OTHER_SWIFT_FLAGS: '"$(inherited) -Xfrontend -disable-availability-checking"',
-    });
+    expect(section.projectDebug.buildSettings).toEqual({ IPHONEOS_DEPLOYMENT_TARGET: "16.0" });
+    expect(section.alreadyLower.buildSettings).toEqual({ IPHONEOS_DEPLOYMENT_TARGET: "15.1" });
     expect(section.noSettings).toEqual({});
-  });
-
-  it("leaves an already-quoted flag alone and re-quotes an unquoted one once", () => {
-    const sameProject = {
-      pbxXCBuildConfigurationSection: () => ({
-        config: {
-          buildSettings: { OTHER_SWIFT_FLAGS: "-Xfrontend -disable-availability-checking" },
-        },
-      }),
-    };
-    expect(lowerXcodeProjectConfigurations(sameProject)).toEqual({
-      deploymentTargets: 0,
-      swiftFlags: 0,
-    });
-
-    const unquotedConfig = {
-      buildSettings: { OTHER_SWIFT_FLAGS: "$(inherited) -DRCT_NEW_ARCH_ENABLED" },
-    };
-    lowerXcodeProjectConfigurations({
-      pbxXCBuildConfigurationSection: () => ({ config: unquotedConfig }),
-    });
-    expect(unquotedConfig.buildSettings.OTHER_SWIFT_FLAGS).toBe(
-      '"$(inherited) -DRCT_NEW_ARCH_ENABLED -Xfrontend -disable-availability-checking"',
-    );
   });
 
   it("compares versions by major and minor", () => {

@@ -4,10 +4,11 @@ name: iOS Unsigned IPA
 # signatures (TrollStore).
 #
 # The app builds against an iOS 16.0 deployment target. Expo SDK 57 declares 16.4, so
-# `packages/app/plugins/with-ios-16-deployment-target.js` lowers the pods and the app target
-# and disables the Swift availability checks that the 16.4 floor produces. The device itself
-# can be older still only if the Swift runtime there provides `swift_getForeignTypeMetadata`,
-# which shipped with iOS 16.0.
+# `packages/app/plugins/with-ios-16-deployment-target.js` lowers the pods and the app target.
+# Only expo-modules-jsi compiles with `-disable-availability-checking`; anywhere else the flag
+# turns every `#available` query into `true` and the app reaches iOS 17 APIs on an iOS 16
+# device. The device itself can be older than 16.4 only if the Swift runtime there provides
+# `swift_getForeignTypeMetadata`, which shipped with iOS 16.0.
 #
 # Manual only. No tags, no schedules, no publishing.
 
@@ -62,7 +63,10 @@ jobs:
           '
           grep -q "EXPO_USE_PRECOMPILED_MODULES\": \"false\"" Podfile.properties.json
           grep -q 'IPHONEOS_DEPLOYMENT_TARGET' Podfile
-          grep -q 'disable-availability-checking' Podfile
+          if grep -q 'disable-availability-checking' Podfile; then
+            echo "the Pods project must keep its availability checks"
+            exit 1
+          fi
 
       - name: Verify the module sources target iOS 16.0
         working-directory: packages/app
@@ -73,6 +77,7 @@ jobs:
           grep -q ":ios => '16.0'" "$repo_root/node_modules/expo-modules-core/ExpoModulesCore.podspec"
           grep -q '.iOS("16.0")' "$repo_root/node_modules/expo-modules-jsi/apple/Package.swift"
           grep -q 'disable-availability-checking' "$repo_root/node_modules/expo-modules-jsi/apple/Package.swift"
+          grep -q 'isOperatingSystemAtLeast' "$repo_root/node_modules/expo-modules-jsi/apple/Sources/ExpoModulesJSI/Extensions/Task+immediate.swift"
 
       - name: Install pods
         working-directory: packages/app/ios
@@ -96,6 +101,10 @@ jobs:
             if (raised.length > 0) throw new Error(`raised again: ${raised.join(", ")}`);
             console.log(`${settings.length} pod build configuration(s) at 16.0`);
           '
+          if grep -q 'disable-availability-checking' Pods/Pods.xcodeproj/project.pbxproj; then
+            echo "the Pods project must compile with its availability checks on"
+            exit 1
+          fi
 
       - name: Build the app without signing
         working-directory: packages/app/ios
@@ -163,6 +172,11 @@ jobs:
             framework_minos="$(otool -l "$binary" | awk '/LC_BUILD_VERSION/{found=1} found && /minos/{print $2; exit}')"
             echo "  $(basename "$framework") minos $framework_minos"
           done
+          if ! nm -m "$app_path/Frameworks/ExpoModulesJSI.framework/ExpoModulesJSI" \
+            | grep -q 'weak external _swift_task_immediate'; then
+            echo "ExpoModulesJSI no longer imports Task.immediate weakly; revisit the polyfill patch"
+            exit 1
+          fi
           echo "APP_PATH=$app_path" >> "$GITHUB_ENV"
 
       - name: Package the unsigned IPA
