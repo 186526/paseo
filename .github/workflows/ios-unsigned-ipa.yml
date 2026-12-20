@@ -78,6 +78,7 @@ jobs:
           grep -q '.iOS("16.0")' "$repo_root/node_modules/expo-modules-jsi/apple/Package.swift"
           grep -q 'disable-availability-checking' "$repo_root/node_modules/expo-modules-jsi/apple/Package.swift"
           grep -q 'isOperatingSystemAtLeast' "$repo_root/node_modules/expo-modules-jsi/apple/Sources/ExpoModulesJSI/Extensions/Task+immediate.swift"
+          test "$(grep -c 'if #available(iOS 16.4, tvOS 16.4, \*)' "$repo_root/node_modules/@expo/ui/ios/Modifiers/PresentationModifiers.swift")" -eq 3
 
       - name: Install pods
         working-directory: packages/app/ios

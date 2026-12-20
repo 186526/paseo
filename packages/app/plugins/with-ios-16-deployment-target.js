@@ -30,6 +30,61 @@ const IMMEDIATE_EXTENSION_ANCHOR = /^extension Task where Failure == any Error \
 const PODFILE_POST_INSTALL_ANCHOR = /^([ \t]*)post_install do \|installer\|$/m;
 const PODFILE_MARKER = "# Lowered by packages/app/plugins/with-ios-16-deployment-target.js";
 
+// @expo/ui calls two SwiftUI modifiers that ship in iOS 16.4 without a guard, which only
+// compiled because the old build switched availability checking off for every pod.
+const CORNER_RADIUS_MODIFIER = [
+  "internal struct PresentationCornerRadiusModifier: ViewModifier, Record {",
+  "  @Field var cornerRadius: Double?",
+  "",
+  "  func body(content: Content) -> some View {",
+  "    content.presentationCornerRadius(cornerRadius.map { CGFloat($0) })",
+  "  }",
+  "}",
+].join("\n");
+const CORNER_RADIUS_GUARDED = [
+  "internal struct PresentationCornerRadiusModifier: ViewModifier, Record {",
+  "  @Field var cornerRadius: Double?",
+  "",
+  "  func body(content: Content) -> some View {",
+  "    if #available(iOS 16.4, tvOS 16.4, *) {",
+  "      content.presentationCornerRadius(cornerRadius.map { CGFloat($0) })",
+  "    } else {",
+  "      content",
+  "    }",
+  "  }",
+  "}",
+].join("\n");
+const BACKGROUND_MODIFIER = [
+  "internal struct PresentationBackgroundModifier: ViewModifier, Record {",
+  "  @Field var style: ShapeStyleValue?",
+  "",
+  "  func body(content: Content) -> some View {",
+  "    if let shapeStyle = style?.toAnyShapeStyle() {",
+  "      content.presentationBackground(shapeStyle)",
+  "    } else {",
+  "      content",
+  "    }",
+  "  }",
+  "}",
+].join("\n");
+const BACKGROUND_GUARDED = [
+  "internal struct PresentationBackgroundModifier: ViewModifier, Record {",
+  "  @Field var style: ShapeStyleValue?",
+  "",
+  "  func body(content: Content) -> some View {",
+  "    if #available(iOS 16.4, tvOS 16.4, *) {",
+  "      if let shapeStyle = style?.toAnyShapeStyle() {",
+  "        content.presentationBackground(shapeStyle)",
+  "      } else {",
+  "        content",
+  "      }",
+  "    } else {",
+  "      content",
+  "    }",
+  "  }",
+  "}",
+].join("\n");
+
 function compareVersions(left, right) {
   const [leftMajor, leftMinor] = left.split(".").map(Number);
   const [rightMajor, rightMinor] = right.split(".").map(Number);
@@ -89,6 +144,24 @@ function addSpmImmediateRuntimeCheck(contents) {
   );
 }
 
+// @expo/ui reaches two SwiftUI modifiers that only ship in iOS 16.4. The compiler accepted them
+// while the pods skipped availability checking; with the checks back on they need a guard, and
+// the guard fails at run time on iOS 16.0–16.3, which is the expected outcome on such a device.
+function guardExpoUiPresentationModifiers(contents) {
+  if (contents.includes(CORNER_RADIUS_GUARDED) && contents.includes(BACKGROUND_GUARDED)) {
+    return contents;
+  }
+  if (!contents.includes(CORNER_RADIUS_MODIFIER) || !contents.includes(BACKGROUND_MODIFIER)) {
+    throw new Error(
+      "node_modules/@expo/ui's PresentationModifiers.swift no longer has the unguarded " +
+        "presentationCornerRadius and presentationBackground modifiers; update the plugin.",
+    );
+  }
+  return contents
+    .replace(CORNER_RADIUS_MODIFIER, CORNER_RADIUS_GUARDED)
+    .replace(BACKGROUND_MODIFIER, BACKGROUND_GUARDED);
+}
+
 function podfileOverrideBlock(indent) {
   const line = (depth) => indent + "  ".repeat(depth);
   return [
@@ -143,8 +216,9 @@ function resolvePackageDir(packageName) {
   return path.dirname(require.resolve(`${packageName}/package.json`));
 }
 
-// Both files are read before the Pods project exists: the podspec by `pod install`, the
-// manifest by the nested xcodebuild that builds the ExpoModulesJSI xcframework.
+// Both the podspec and the manifest are read before the Pods project exists: the podspec by
+// `pod install`, the manifest and the Swift sources by the nested xcodebuild that builds the
+// ExpoModulesJSI xcframework. @expo/ui's sources are only read by the pod's own compile step.
 function installedSourceRewrites() {
   return [
     {
@@ -165,6 +239,15 @@ function installedSourceRewrites() {
         "Task+immediate.swift",
       ),
       rewrite: addSpmImmediateRuntimeCheck,
+    },
+    {
+      filePath: path.join(
+        resolvePackageDir("@expo/ui"),
+        "ios",
+        "Modifiers",
+        "PresentationModifiers.swift",
+      ),
+      rewrite: guardExpoUiPresentationModifiers,
     },
   ];
 }
@@ -206,5 +289,6 @@ module.exports.compareVersions = compareVersions;
 module.exports.lowerDeclarations = lowerDeclarations;
 module.exports.addSpmAvailabilityFlag = addSpmAvailabilityFlag;
 module.exports.addSpmImmediateRuntimeCheck = addSpmImmediateRuntimeCheck;
+module.exports.guardExpoUiPresentationModifiers = guardExpoUiPresentationModifiers;
 module.exports.addPodfilePostInstallOverride = addPodfilePostInstallOverride;
 module.exports.lowerXcodeProjectConfigurations = lowerXcodeProjectConfigurations;

@@ -640,6 +640,12 @@ imported weakly, so the polyfill would call through a null entry. The rewrite re
 with `ProcessInfo.isOperatingSystemAtLeast(26.0)`, which reads the running OS at run time and is
 not folded.
 
+`@expo/ui`'s `PresentationModifiers.swift` calls `presentationCornerRadius` and
+`presentationBackground` (both iOS 16.4) without a guard — the source only compiled because the
+old build switched availability checking off. The plugin wraps both bodies in
+`if #available(iOS 16.4, *)`, so a sheet that sets either modifier is a no-op on 16.0–16.3
+instead of failing to build.
+
 `usePrecompiledModules: false` is required: the prebuilt `ExpoModulesCore.xcframework` in
 `node_modules/expo-modules-core/prebuilds` records `minos 16.4`.
 

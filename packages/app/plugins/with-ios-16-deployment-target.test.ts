@@ -8,6 +8,7 @@ const {
   addSpmAvailabilityFlag,
   addSpmImmediateRuntimeCheck,
   compareVersions,
+  guardExpoUiPresentationModifiers,
   lowerDeclarations,
   lowerXcodeProjectConfigurations,
 } = require("./with-ios-16-deployment-target");
@@ -97,6 +98,47 @@ describe("withIos16DeploymentTarget", () => {
   it("refuses to rewrite a polyfill whose guard moved", () => {
     expect(() => addSpmImmediateRuntimeCheck("extension Task {\n  // no guard\n}\n")).toThrow(
       /Task\+immediate\.swift/,
+    );
+  });
+
+  it("guards @expo/ui's iOS 16.4 presentation modifiers", () => {
+    const source = [
+      "// MARK: - Presentation Corner Radius",
+      "",
+      "internal struct PresentationCornerRadiusModifier: ViewModifier, Record {",
+      "  @Field var cornerRadius: Double?",
+      "",
+      "  func body(content: Content) -> some View {",
+      "    content.presentationCornerRadius(cornerRadius.map { CGFloat($0) })",
+      "  }",
+      "}",
+      "",
+      "// MARK: - Presentation Background",
+      "",
+      "internal struct PresentationBackgroundModifier: ViewModifier, Record {",
+      "  @Field var style: ShapeStyleValue?",
+      "",
+      "  func body(content: Content) -> some View {",
+      "    if let shapeStyle = style?.toAnyShapeStyle() {",
+      "      content.presentationBackground(shapeStyle)",
+      "    } else {",
+      "      content",
+      "    }",
+      "  }",
+      "}",
+    ].join("\n");
+
+    const configured = guardExpoUiPresentationModifiers(source);
+
+    expect(configured.match(/if #available\(iOS 16\.4, tvOS 16\.4, \*\)/g)).toHaveLength(2);
+    expect(configured).toContain("      content.presentationCornerRadius(cornerRadius.map");
+    expect(configured).toContain("        content.presentationBackground(shapeStyle)");
+    expect(guardExpoUiPresentationModifiers(configured)).toBe(configured);
+  });
+
+  it("refuses to rewrite @expo/ui when the modifiers moved", () => {
+    expect(() => guardExpoUiPresentationModifiers("struct Unrelated {}\n")).toThrow(
+      /PresentationModifiers\.swift/,
     );
   });
 
