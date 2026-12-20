@@ -655,6 +655,20 @@ target other than `ExpoModulesJSI` carries the availability flag. An unsigned IP
 where signature verification is disabled — TrollStore on a device whose iOS version is one the
 Swift runtime supports.
 
+Push notifications on such an install need one more step, and the workflow does it before
+packaging. `expo-notifications` asks iOS for an APNs device token
+(`UIApplication.registerForRemoteNotifications` in `ExpoNotifications/PushToken/PushTokenModule.swift`),
+which iOS refuses unless the executable carries an `aps-environment` entitlement. TrollStore only
+signs an executable with its own fallback entitlements when that executable has none, and an
+unsigned build product has no `LC_CODE_SIGNATURE`, so it normally reaches
+`didFailToRegisterForRemoteNotifications`, never gets a token, and never registers with the
+daemon. The workflow ad-hoc signs the executable with `application-identifier`,
+`com.apple.developer.team-identifier`, `keychain-access-groups` and `aps-environment` set to
+`production`, then asserts that `codesign -d --entitlements` still lists the key. The first three
+keep the shape TrollStore's fallback uses, which is what attaches the app's data container.
+`~/.paseo/push-tokens.json` receiving a token from a client that reports this build's version is
+the check that the whole path works.
+
 Running on iOS 16.0–16.3 relies on `swift_getForeignTypeMetadata`, which exists in the Swift 5.7
 runtime (the version iOS 16.0–16.3 ship) with the same `Description` layout as 5.8. The metadata
 _kind_ `ForeignReferenceType` was added in 5.8, so dynamic casts involving those types fail there;

@@ -181,6 +181,39 @@ jobs:
           fi
           echo "APP_PATH=$app_path" >> "$GITHUB_ENV"
 
+      # Remote notifications need `aps-environment` on the binary. TrollStore keeps the
+      # entitlements a binary carries and only falls back to its own set when the binary has none,
+      # so the executable is signed here with that entitlement. Crash reporters do not read the
+      # signature on launch, so the IPA stays loadable without a profile.
+      - name: Sign the executable with a push entitlement
+        shell: bash
+        run: |
+          set -euo pipefail
+          executable="$APP_PATH/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP_PATH/Info.plist")"
+          cat > "$RUNNER_TEMP/paseo-entitlements.plist" <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>application-identifier</key>
+            <string>TROLLTROLL.*</string>
+            <key>com.apple.developer.team-identifier</key>
+            <string>TROLLTROLL</string>
+            <key>aps-environment</key>
+            <string>production</string>
+            <key>keychain-access-groups</key>
+            <array>
+              <string>TROLLTROLL.*</string>
+            </array>
+          </dict>
+          </plist>
+          PLIST
+          codesign --force --sign - --entitlements "$RUNNER_TEMP/paseo-entitlements.plist" "$executable"
+          if ! codesign -d --entitlements :- "$executable" | grep -q 'aps-environment'; then
+            echo "the push entitlement did not survive the ad-hoc signature"
+            exit 1
+          fi
+
       - name: Package the unsigned IPA
         shell: bash
         run: |
